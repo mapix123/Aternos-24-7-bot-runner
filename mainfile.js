@@ -1,107 +1,160 @@
+
 const express = require('express');
-const app = express();
-const http = require('http').createServer(app);
-const io = require('socket.io')(http);
+const http = require('http');
+const { Server } = require('socket.io');
 const path = require('path');
-
 const mc = require('minecraft-protocol');
-const serverHost = 'ServerIpBlaBla.aternos.me';
-const serverPort = 69420;
-const botUsername = '247_CoolBot';
-const reconnectInterval = 1 * 40 * 1000;
 
-let bot = null; // Initialize the bot as null
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
 
-// Serve static files from current directory (so main.html is accessible)
+/* ================= config ================= */
+
+const config = {
+  server: {
+    host: 'serve.aternos.me',
+    port: 25565,
+    username: 'cool_247_bot',
+    version: false
+  },
+  reconnect: {
+    interval: 40000
+  },
+  web: {
+    port: 3000
+  }
+};
+
+/* ================= state ================= */
+
+let bot = null;
+let status = 'offline';
+let keepAliveInterval = null;
+
+/* ================= utils ================= */
+
+function log(msg) {
+  console.log(`[${new Date().toISOString()}] ${msg}`);
+}
+
+function setStatus(newStatus) {
+  status = newStatus;
+  io.emit('bot_status', status);
+}
+
+/* ================= web ================= */
+
 app.use(express.static(path.join(__dirname)));
 
-app.get('/', function(req, res) {
-  res.sendFile(path.join(__dirname, 'main.html'));
+app.get('/', (req, res) => {
+  res.sendFile(path.join(__dirname, 'webmain.html'));
 });
 
-io.on('connection', function(socket) {
-  console.log('User has connected');
+io.on('connection', socket => {
+  log('web client connected');
+  socket.emit('bot_status', status);
 
-  socket.on('control_bot', function(command) {
-    switch (command) {
-      case 'start':
-        if (!bot) {
-          bot = createBot();
-          console.log('Bot has turned ON.');
-          io.emit('bot_status', 'Bot started.');
-        } else {
-          console.log('Bot is already running.');
-        }
-        break;
-      case 'stop':
-        if (bot) {
-          bot.end(); // User requested bot stop
-        }
-        break;
-      case 'reconnect':
-        if (bot) {
-          bot.end(); // Disconnect the bot before reconnecting
-        }
-        console.log('Bot Reconnecting..');
-        io.emit('bot_status', 'Bot reconnecting...');
-        setTimeout(() => {
-          bot = createBot(); // Reconnect it after a bit of time
-        }, 1000);
-        break;
-      default:
-        console.log('Command Not Found.');
-        break;
-    }
+  socket.on('control_bot', cmd => {
+    if (cmd === 'start') startBot();
+    if (cmd === 'stop') stopBot();
+    if (cmd === 'reconnect') reconnectBot();
   });
 });
 
-http.listen(3000, function() {
-  console.log('Example Bot listening on port 3000!');
-});
+/* ================= bot ================= */
 
-function createBot() {
-  const client = mc.createClient({
-    host: serverHost,
-    port: serverPort,
-    username: botUsername,
+function startBot() {
+  if (bot) {
+    log('bot already running');
+    return;
+  }
+
+  log('starting bot...');
+  setStatus('connecting');
+
+  bot = mc.createClient({
+    host: config.server.host,
+    port: config.server.port,
+    username: config.server.username,
+    version: config.server.version
   });
-
-  bot = client;
 
   bot.on('login', () => {
-    console.log(`Bot ${bot.username} has logged in!`);
-    io.emit('bot_status', `Bot ${bot.username} logged in!`);
+    log(`bot logged in as ${bot.username}`);
+    setStatus('online');
+    startKeepAlive();
+  });
+
+  bot.on('chat', (packet) => {
+    const msg = packet.message.toLowerCase();
+
+    if (msg.includes('!ping')) {
+      bot.write('chat', { message: 'pong' });
+    }
+
+    if (msg.includes('!status')) {
+      bot.write('chat', { message: `bot status: ${status}` });
+    }
+
+    if (msg.includes('!disconnect')) {
+      stopBot();
+    }
   });
 
   bot.on('end', () => {
-    console.log(`Bot ${bot.username} disconnected from the server. Reconnecting in ${reconnectInterval / 1000} seconds.`);
-    io.emit('bot_status', `Bot ${bot.username} disconnected from the server. Reconnecting in ${reconnectInterval / 1000} seconds.`);
-    handleDisconnection();
+    log('bot disconnected');
+    cleanupBot();
+    scheduleReconnect();
   });
 
-  bot.on('error', (err) => {
-    console.error(`Bot ${botUsername} encountered an error:`, err);
-    handleDisconnection();
+  bot.on('error', err => {
+    log(`bot error: ${err.message}`);
+    cleanupBot();
+    scheduleReconnect();
   });
-
-  setInterval(() => {
-    if (bot && bot.write) {
-      try {
-        bot.write('keep_alive', { keepAliveId: 4337 });
-      } catch (e) {
-        // ignore write errors
-      }
-    }
-  }, 10000);
-
-  return bot;
 }
 
-function handleDisconnection() {
-  bot = null; // Reset bot to null since it's no longer connected
+function stopBot() {
+  if (!bot) return;
+  log('stopping bot...');
+  bot.end();
+  cleanupBot();
+  setStatus('offline');
+}
+
+function reconnectBot() {
+  log('reconnecting bot...');
+  stopBot();
+  setTimeout(startBot, 1000);
+}
+
+function cleanupBot() {
+  if (keepAliveInterval) {
+    clearInterval(keepAliveInterval);
+    keepAliveInterval = null;
+  }
+  bot = null;
+}
+
+function scheduleReconnect() {
+  setStatus('offline');
   setTimeout(() => {
-    if (!bot) {
-      bot = createBot(); // Reconnect the bot after a short delay
-    }
-  }, reconnectInterval);
+    if (!bot) startBot();
+  }, config.reconnect.interval);
 }
+
+function startKeepAlive() {
+  keepAliveInterval = setInterval(() => {
+    if (!bot) return;
+    try {
+      bot.write('keep_alive', { keepAliveId: Date.now() });
+    } catch {}
+  }, 10000);
+}
+
+/* ================= start ================= */
+
+server.listen(config.web.port, () => {
+  log(`web server running on port ${config.web.port}`);
+});

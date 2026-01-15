@@ -1,78 +1,71 @@
 <!DOCTYPE html>
 <html>
-  <head>
-    <title>Main Page</title>
-    <style>
-      body {
-        font-family: Arial, sans-serif;
-        background-color: #f0f0f0;
-        display: flex;
-        justify-content: center;
-        align-items: center;
-        height: 100vh;
-        margin: 0;
-      }
+<head>
+  <title>bot control panel</title>
+  <script src="/socket.io/socket.io.js"></script>
+  <style>
+    body {
+      font-family: sans-serif;
+      background: #111;
+      color: #eee;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+    }
 
-      .container {
-        text-align: center;
-        background-color: #ffffff;
-        border: 1px solid #e1e1e1;
-        border-radius: 8px;
-        padding: 20px;
-        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-      }
+    .panel {
+      background: #1c1c1c;
+      padding: 20px;
+      border-radius: 10px;
+      text-align: center;
+      width: 300px;
+    }
 
-      h1 {
-        color: #007bff;
-        margin-bottom: 20px;
-      }
+    button {
+      width: 100%;
+      margin: 5px 0;
+      padding: 10px;
+      border: none;
+      border-radius: 5px;
+      background: #007bff;
+      color: white;
+      cursor: pointer;
+    }
 
-      h2 {
-        color: #555555;
-      }
+    .status {
+      margin-bottom: 15px;
+      font-weight: bold;
+    }
 
-      button {
-        margin: 5px;
-        padding: 10px 20px;
-        font-size: 16px;
-        cursor: pointer;
-        background-color: #007bff;
-        color: #ffffff;
-        border: none;
-        border-radius: 4px;
-        transition: background-color 0.2s ease-in-out;
-      }
+    .online { color: #00ff88; }
+    .offline { color: #ff5555; }
+    .connecting { color: #ffaa00; }
+  </style>
+</head>
+<body>
+  <div class="panel">
+    <h2>aternos bot</h2>
+    <div id="status" class="status">offline</div>
+    <button onclick="send('start')">start</button>
+    <button onclick="send('stop')">stop</button>
+    <button onclick="send('reconnect')">reconnect</button>
+  </div>
 
-      button:hover {
-        background-color: #0056b3;
-      }
-    </style>
-    <script src="/socket.io/socket.io.js"></script>
-    <script>
-      const socket = io();
+  <script>
+    const socket = io();
+    const statusEl = document.getElementById('status');
 
-      socket.on('bot_status', function (msg) {
-        const statusElement = document.getElementById('botStatus');
-        statusElement.innerText = msg;
-      });
+    socket.on('bot_status', status => {
+      statusEl.textContent = status;
+      statusEl.className = `status ${status}`;
+    });
 
-      // Function to automatically start the bot when the page loads for the first time
-      function autoStartBot() {
-        socket.emit('control_bot', 'start');
-      }
+    function send(cmd) {
+      socket.emit('control_bot', cmd);
+    }
 
-      // Trigger the autoStartBot function when the page loads
-      window.onload = autoStartBot;
-    </script>
-  </head>
-  <body>
-    <div class="container">
-      <h1>Welcome to the Main Page!</h1>
-      <h2 id="botStatus"></h2>
-
-      <button onclick="startBot()">Start Bot</button>
-      <button onclick="stopBot()">Stop Bot</button>
-      <button onclick="reconnectBot()">Reconnect Bot</button>
-    </div>
-  </body>
+    window.onload = () => send('start');
+  </script>
+</body>
 </html>
